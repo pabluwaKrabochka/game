@@ -1,141 +1,311 @@
+import 'dart:async';
+
+import 'package:flame/collisions.dart';
 import 'package:flame/components.dart';
+import 'package:flame_audio/flame_audio.dart';
 import 'package:flutter/services.dart';
-import 'collision_block.dart';
-import 'custom_hitbox.dart';
-import 'utils.dart';
+import 'package:bootcamp/components/checkpoint.dart';
+import 'package:bootcamp/components/chicken.dart';
+import 'package:bootcamp/components/collision_block.dart';
+import 'package:bootcamp/components/custom_hitbox.dart';
+import 'package:bootcamp/components/fruit.dart';
+import 'package:bootcamp/components/saw.dart';
+import 'package:bootcamp/components/utils.dart';
+import 'package:bootcamp/pixel_adventure.dart';
 
-class Player extends SpriteComponent with KeyboardHandler {
+enum PlayerState {
+  idle,
+  running,
+  jumping,
+  falling,
+  hit,
+  appearing,
+  disappearing
+}
+
+class Player extends SpriteAnimationGroupComponent
+    with HasGameReference<PixelAdventure>, KeyboardHandler, CollisionCallbacks {
+  String character;
+  Player({
+    position,
+    this.character = 'Ninja Frog',
+  }) : super(position: position);
+
+  final double stepTime = 0.05;
+  late final SpriteAnimation idleAnimation;
+  late final SpriteAnimation runningAnimation;
+  late final SpriteAnimation jumpingAnimation;
+  late final SpriteAnimation fallingAnimation;
+  late final SpriteAnimation hitAnimation;
+  late final SpriteAnimation appearingAnimation;
+  late final SpriteAnimation disappearingAnimation;
+
+  final double _gravity = 9.8;
+  final double _jumpForce = 260;
+  final double _terminalVelocity = 300;
+  double horizontalMovement = 0;
+  double moveSpeed = 100;
+  Vector2 startingPosition = Vector2.zero();
   Vector2 velocity = Vector2.zero();
-  Vector2 keyboardVelocity = Vector2.zero(); // Окрема швидкість для клавіатури
-  final double moveSpeed = 120.0;
-  
-  final JoystickComponent? joystick;
+  bool isOnGround = false;
+  bool hasJumped = false;
+  bool gotHit = false;
+  bool reachedCheckpoint = false;
   List<CollisionBlock> collisionBlocks = [];
-  
-  bool isAttacking = false;
-  
-  // 1. ДОДАЄМО ПРАПОРЕЦЬ НАПРЯМКУ
-  bool isFacingRight = true; 
-  
   CustomHitbox hitbox = CustomHitbox(
-    offsetX: 8, 
-    offsetY: 16, 
-    width: 16, 
-    height: 16
+    offsetX: 10,
+    offsetY: 4,
+    width: 14,
+    height: 28,
   );
-
-  Player({this.joystick}) : super(size: Vector2(32, 32)); 
+  double fixedDeltaTime = 1 / 60;
+  double accumulatedTime = 0;
 
   @override
-  Future<void> onLoad() async {
-    sprite = await Sprite.load('keanu.png');
+  FutureOr<void> onLoad() {
+    _loadAllAnimations();
+    // debugMode = true;
+
+    startingPosition = Vector2(position.x, position.y);
+
+    add(RectangleHitbox(
+      position: Vector2(hitbox.offsetX, hitbox.offsetY),
+      size: Vector2(hitbox.width, hitbox.height),
+    ));
+    return super.onLoad();
   }
 
   @override
   void update(double dt) {
-    if (!isAttacking) {
-      _updatePlayerMovement();
-      
-      position.x += velocity.x * dt;
-      _checkHorizontalCollisions();
-      
-      position.y += velocity.y * dt;
-      _checkVerticalCollisions();
+    accumulatedTime += dt;
+
+    while (accumulatedTime >= fixedDeltaTime) {
+      if (!gotHit && !reachedCheckpoint) {
+        _updatePlayerState();
+        _updatePlayerMovement(fixedDeltaTime);
+        _checkHorizontalCollisions();
+        _applyGravity(fixedDeltaTime);
+        _checkVerticalCollisions();
+      }
+
+      accumulatedTime -= fixedDeltaTime;
     }
 
     super.update(dt);
   }
 
-  void _updatePlayerMovement() {
-    // ==========================================
-    // 2. ВИПРАВЛЕНО ПРОБЛЕМУ "КОВЗАННЯ"
-    // ==========================================
-    if (joystick != null && !joystick!.delta.isZero()) {
-      // Якщо тягнемо джойстик — беремо напрямок з нього
-      velocity = joystick!.relativeDelta * moveSpeed;
-    } else {
-      // Якщо джойстик ВІДПУЩЕНО — беремо значення клавіатури 
-      // (яке дорівнює 0, якщо нічого не натиснуто, тому він миттєво зупиниться)
-      velocity = keyboardVelocity;
+  @override
+  bool onKeyEvent(KeyEvent event, Set<LogicalKeyboardKey> keysPressed) {
+    horizontalMovement = 0;
+    final isLeftKeyPressed = keysPressed.contains(LogicalKeyboardKey.keyA) ||
+        keysPressed.contains(LogicalKeyboardKey.arrowLeft);
+    final isRightKeyPressed = keysPressed.contains(LogicalKeyboardKey.keyD) ||
+        keysPressed.contains(LogicalKeyboardKey.arrowRight);
+
+    horizontalMovement += isLeftKeyPressed ? -1 : 0;
+    horizontalMovement += isRightKeyPressed ? 1 : 0;
+
+    hasJumped = keysPressed.contains(LogicalKeyboardKey.space);
+
+    return super.onKeyEvent(event, keysPressed);
+  }
+
+  @override
+  void onCollisionStart(
+      Set<Vector2> intersectionPoints, PositionComponent other) {
+    if (!reachedCheckpoint) {
+      if (other is Fruit) other.collidedWithPlayer();
+      if (other is Saw) _respawn();
+      if (other is Chicken) other.collidedWithPlayer();
+      if (other is Checkpoint) _reachedCheckpoint();
+    }
+    super.onCollisionStart(intersectionPoints, other);
+  }
+
+  void _loadAllAnimations() {
+    idleAnimation = _spriteAnimation('Idle', 11);
+    runningAnimation = _spriteAnimation('Run', 12);
+    jumpingAnimation = _spriteAnimation('Jump', 1);
+    fallingAnimation = _spriteAnimation('Fall', 1);
+    hitAnimation = _spriteAnimation('Hit', 7)..loop = false;
+    appearingAnimation = _specialSpriteAnimation('Appearing', 7);
+    disappearingAnimation = _specialSpriteAnimation('Desappearing', 7);
+
+    // List of all animations
+    animations = {
+      PlayerState.idle: idleAnimation,
+      PlayerState.running: runningAnimation,
+      PlayerState.jumping: jumpingAnimation,
+      PlayerState.falling: fallingAnimation,
+      PlayerState.hit: hitAnimation,
+      PlayerState.appearing: appearingAnimation,
+      PlayerState.disappearing: disappearingAnimation,
+    };
+
+    // Set current animation
+    current = PlayerState.idle;
+  }
+
+  SpriteAnimation _spriteAnimation(String state, int amount) {
+    return SpriteAnimation.fromFrameData(
+      game.images.fromCache('Main Characters/$character/$state (32x32).png'),
+      SpriteAnimationData.sequenced(
+        amount: amount,
+        stepTime: stepTime,
+        textureSize: Vector2.all(32),
+      ),
+    );
+  }
+
+  SpriteAnimation _specialSpriteAnimation(String state, int amount) {
+    return SpriteAnimation.fromFrameData(
+      game.images.fromCache('Main Characters/$state (96x96).png'),
+      SpriteAnimationData.sequenced(
+        amount: amount,
+        stepTime: stepTime,
+        textureSize: Vector2.all(96),
+        loop: false,
+      ),
+    );
+  }
+
+  void _updatePlayerState() {
+    PlayerState playerState = PlayerState.idle;
+
+    if (velocity.x < 0 && scale.x > 0) {
+      flipHorizontallyAroundCenter();
+    } else if (velocity.x > 0 && scale.x < 0) {
+      flipHorizontallyAroundCenter();
     }
 
-    // ==========================================
-    // 3. ЛОГІКА ПОВОРОТУ ГЕРОЯ (ВЛІВО/ВПРАВО)
-    // ==========================================
-    // Якщо йдемо вправо, але картинка дивиться вліво -> розвернути
-    if (velocity.x > 0 && !isFacingRight) {
-      flipHorizontallyAroundCenter();
-      isFacingRight = true;
-    } 
-    // Якщо йдемо вліво, але картинка дивиться вправо -> розвернути
-    else if (velocity.x < 0 && isFacingRight) {
-      flipHorizontallyAroundCenter();
-      isFacingRight = false;
-    }
+    // Check if moving, set running
+    if (velocity.x > 0 || velocity.x < 0) playerState = PlayerState.running;
+
+    // check if Falling set to falling
+    if (velocity.y > 0) playerState = PlayerState.falling;
+
+    // Checks if jumping, set to jumping
+    if (velocity.y < 0) playerState = PlayerState.jumping;
+
+    current = playerState;
+  }
+
+  void _updatePlayerMovement(double dt) {
+    if (hasJumped && isOnGround) _playerJump(dt);
+
+    // if (velocity.y > _gravity) isOnGround = false; // optional
+
+    velocity.x = horizontalMovement * moveSpeed;
+    position.x += velocity.x * dt;
+  }
+
+  void _playerJump(double dt) {
+    if (game.playSounds) FlameAudio.play('jump.wav', volume: game.soundVolume);
+    velocity.y = -_jumpForce;
+    position.y += velocity.y * dt;
+    isOnGround = false;
+    hasJumped = false;
   }
 
   void _checkHorizontalCollisions() {
     for (final block in collisionBlocks) {
-      if (checkCollision(this, block)) {
-        if (velocity.x > 0) { 
-          velocity.x = 0;
-          position.x = block.x - hitbox.offsetX - hitbox.width;
-        }
-        if (velocity.x < 0) { 
-          velocity.x = 0;
-          position.x = block.x + block.width + hitbox.width + hitbox.offsetX;
+      if (!block.isPlatform) {
+        if (checkCollision(this, block)) {
+          if (velocity.x > 0) {
+            velocity.x = 0;
+            position.x = block.x - hitbox.offsetX - hitbox.width;
+            break;
+          }
+          if (velocity.x < 0) {
+            velocity.x = 0;
+            position.x = block.x + block.width + hitbox.width + hitbox.offsetX;
+            break;
+          }
         }
       }
     }
+  }
+
+  void _applyGravity(double dt) {
+    velocity.y += _gravity;
+    velocity.y = velocity.y.clamp(-_jumpForce, _terminalVelocity);
+    position.y += velocity.y * dt;
   }
 
   void _checkVerticalCollisions() {
     for (final block in collisionBlocks) {
-      if (checkCollision(this, block)) {
-        if (velocity.y > 0) { 
-          velocity.y = 0;
-          position.y = block.y - hitbox.offsetY - hitbox.height;
+      if (block.isPlatform) {
+        if (checkCollision(this, block)) {
+          if (velocity.y > 0) {
+            velocity.y = 0;
+            position.y = block.y - hitbox.height - hitbox.offsetY;
+            isOnGround = true;
+            break;
+          }
         }
-        if (velocity.y < 0) { 
-          velocity.y = 0;
-          position.y = block.y + block.height - hitbox.offsetY;
+      } else {
+        if (checkCollision(this, block)) {
+          if (velocity.y > 0) {
+            velocity.y = 0;
+            position.y = block.y - hitbox.height - hitbox.offsetY;
+            isOnGround = true;
+            break;
+          }
+          if (velocity.y < 0) {
+            velocity.y = 0;
+            position.y = block.y + block.height - hitbox.offsetY;
+          }
         }
       }
     }
   }
 
-  void attack() {
-    if (isAttacking) return;
-    isAttacking = true;
-    velocity = Vector2.zero(); // Зупиняємо героя для замаху
-    print("ВЖУХ! Удар мечем!");
-    
-    Future.delayed(const Duration(milliseconds: 300), () {
-      isAttacking = false;
-    });
+  void _respawn() async {
+    if (game.playSounds) FlameAudio.play('hit.wav', volume: game.soundVolume);
+    const canMoveDuration = Duration(milliseconds: 400);
+    gotHit = true;
+    current = PlayerState.hit;
+
+    await animationTicker?.completed;
+    animationTicker?.reset();
+
+    scale.x = 1;
+    position = startingPosition - Vector2.all(32);
+    current = PlayerState.appearing;
+
+    await animationTicker?.completed;
+    animationTicker?.reset();
+
+    velocity = Vector2.zero();
+    position = startingPosition;
+    _updatePlayerState();
+    Future.delayed(canMoveDuration, () => gotHit = false);
   }
 
-  @override
-  bool onKeyEvent(KeyEvent event, Set<LogicalKeyboardKey> keysPressed) {
-    double dirX = 0.0;
-    double dirY = 0.0;
-
-    if (keysPressed.contains(LogicalKeyboardKey.keyA)) dirX -= 1;
-    if (keysPressed.contains(LogicalKeyboardKey.keyD)) dirX += 1;
-    if (keysPressed.contains(LogicalKeyboardKey.keyW)) dirY -= 1;
-    if (keysPressed.contains(LogicalKeyboardKey.keyS)) dirY += 1;
-    
-    if (keysPressed.contains(LogicalKeyboardKey.space)) attack();
-
-    // Записуємо швидкість від клавіатури. 
-    // Використовуємо .normalized(), щоб рух по діагоналі не був швидшим!
-    final direction = Vector2(dirX, dirY);
-    if (!direction.isZero()) {
-      keyboardVelocity = direction.normalized() * moveSpeed;
-    } else {
-      keyboardVelocity = Vector2.zero(); // Зупинка, коли клавіші відпущено
+  void _reachedCheckpoint() async {
+    reachedCheckpoint = true;
+    if (game.playSounds) {
+      FlameAudio.play('disappear.wav', volume: game.soundVolume);
     }
-    
-    return true;
+    if (scale.x > 0) {
+      position = position - Vector2.all(32);
+    } else if (scale.x < 0) {
+      position = position + Vector2(32, -32);
+    }
+
+    current = PlayerState.disappearing;
+
+    await animationTicker?.completed;
+    animationTicker?.reset();
+
+    reachedCheckpoint = false;
+    position = Vector2.all(-640);
+
+    const waitToChangeDuration = Duration(seconds: 3);
+    Future.delayed(waitToChangeDuration, () => game.loadNextLevel());
+  }
+
+  void collidedwithEnemy() {
+    _respawn();
   }
 }

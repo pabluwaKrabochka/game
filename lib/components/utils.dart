@@ -1,7 +1,4 @@
-import 'player.dart';
-import 'collision_block.dart';
-
-bool checkCollision(Player player, CollisionBlock block) {
+bool checkCollision(player, block) {
   final hitbox = player.hitbox;
   final playerX = player.position.x + hitbox.offsetX;
   final playerY = player.position.y + hitbox.offsetY;
@@ -13,15 +10,13 @@ bool checkCollision(Player player, CollisionBlock block) {
   final blockWidth = block.width;
   final blockHeight = block.height;
 
-  // Враховуємо розворот спрайту вліво (якщо scale.x від'ємний)
-  final fixedX = player.scale.x < 0 
-      ? player.position.x - (hitbox.offsetX * 2) - playerWidth 
+  final fixedX = player.scale.x < 0
+      ? playerX - (hitbox.offsetX * 2) - playerWidth
       : playerX;
+  final fixedY = block.isPlatform ? playerY + playerHeight : playerY;
 
-  return (
-    playerY < blockY + blockHeight &&
-    playerY + playerHeight > blockY &&
-    fixedX < blockX + blockWidth &&
-    fixedX + playerWidth > blockX
-  );
+  return (fixedY < blockY + blockHeight &&
+      playerY + playerHeight > blockY &&
+      fixedX < blockX + blockWidth &&
+      fixedX + playerWidth > blockX);
 }
