@@ -1,9 +1,12 @@
 {
-    "activeFile": "dungeon_packed.tsx",
+    "activeFile": "lvl1.tmx",
     "expandedProjectPaths": [
         "."
     ],
     "fileStates": {
+        ":/automap-tiles.tsx": {
+            "scaleInDock": 1
+        },
         "beps patrol1.tsx": {
             "scaleInDock": 1,
             "scaleInEditor": 1
@@ -13,11 +16,11 @@
             "scaleInEditor": 1
         },
         "lvl1.tmx": {
-            "scale": 1,
-            "selectedLayer": 0,
+            "scale": 2,
+            "selectedLayer": 7,
             "viewCenter": {
-                "x": 271.5,
-                "y": 225.5
+                "x": 444,
+                "y": 310.75
             }
         }
     },
@@ -33,10 +36,11 @@
     ],
     "project": "без назви.tiled-project",
     "recentFiles": [
-        "lvl1.tmx",
         "dungeon_packed.tsx",
+        "lvl1.tmx",
         "beps patrol1.tsx"
     ],
+    "resizeMap.removeObjects": true,
     "tileset.lastUsedFormat": "tsx",
     "tileset.spacing": 0,
     "tileset.tileSize": {

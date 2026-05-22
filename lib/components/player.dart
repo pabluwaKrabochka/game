@@ -6,27 +6,29 @@ import 'utils.dart';
 
 class Player extends SpriteComponent with KeyboardHandler {
   Vector2 velocity = Vector2.zero();
-  final double moveSpeed = 120.0; // Швидкість для підземелля
+  Vector2 keyboardVelocity = Vector2.zero(); // Окрема швидкість для клавіатури
+  final double moveSpeed = 120.0;
   
   final JoystickComponent? joystick;
   List<CollisionBlock> collisionBlocks = [];
   
-  bool isAttacking = false; // Стан атаки мечем
+  bool isAttacking = false;
   
-  // Хітбокс. Припустимо, герой 32х32 пікселі. 
-  // Ми робимо хітбокс меншим, щоб він був тільки "в ногах".
+  // 1. ДОДАЄМО ПРАПОРЕЦЬ НАПРЯМКУ
+  bool isFacingRight = true; 
+  
   CustomHitbox hitbox = CustomHitbox(
     offsetX: 8, 
-    offsetY: 16, // Зміщуємо колізію вниз (до ніг)
+    offsetY: 16, 
     width: 16, 
     height: 16
   );
 
-  Player({this.joystick}) : super(size: Vector2(32, 32)); // Розмір спрайту в Tiny Dungeon зазвичай 16х16 або 32x32
+  Player({this.joystick}) : super(size: Vector2(32, 32)); 
 
   @override
   Future<void> onLoad() async {
-    sprite = await Sprite.load('keanu.png'); // Заміниш на свого лицаря
+    sprite = await Sprite.load('keanu.png');
   }
 
   @override
@@ -34,11 +36,9 @@ class Player extends SpriteComponent with KeyboardHandler {
     if (!isAttacking) {
       _updatePlayerMovement();
       
-      // 1. Рухаємось по X і перевіряємо стіни
       position.x += velocity.x * dt;
       _checkHorizontalCollisions();
       
-      // 2. Рухаємось по Y і перевіряємо стіни
       position.y += velocity.y * dt;
       _checkVerticalCollisions();
     }
@@ -47,26 +47,41 @@ class Player extends SpriteComponent with KeyboardHandler {
   }
 
   void _updatePlayerMovement() {
+    // ==========================================
+    // 2. ВИПРАВЛЕНО ПРОБЛЕМУ "КОВЗАННЯ"
+    // ==========================================
     if (joystick != null && !joystick!.delta.isZero()) {
+      // Якщо тягнемо джойстик — беремо напрямок з нього
       velocity = joystick!.relativeDelta * moveSpeed;
+    } else {
+      // Якщо джойстик ВІДПУЩЕНО — беремо значення клавіатури 
+      // (яке дорівнює 0, якщо нічого не натиснуто, тому він миттєво зупиниться)
+      velocity = keyboardVelocity;
     }
 
-    // Розворот персонажа вліво/вправо
-    if (velocity.x > 0 && scale.x < 0) {
+    // ==========================================
+    // 3. ЛОГІКА ПОВОРОТУ ГЕРОЯ (ВЛІВО/ВПРАВО)
+    // ==========================================
+    // Якщо йдемо вправо, але картинка дивиться вліво -> розвернути
+    if (velocity.x > 0 && !isFacingRight) {
       flipHorizontallyAroundCenter();
-    } else if (velocity.x < 0 && scale.x > 0) {
+      isFacingRight = true;
+    } 
+    // Якщо йдемо вліво, але картинка дивиться вправо -> розвернути
+    else if (velocity.x < 0 && isFacingRight) {
       flipHorizontallyAroundCenter();
+      isFacingRight = false;
     }
   }
 
   void _checkHorizontalCollisions() {
     for (final block in collisionBlocks) {
       if (checkCollision(this, block)) {
-        if (velocity.x > 0) { // Йшли вправо і вдарились
+        if (velocity.x > 0) { 
           velocity.x = 0;
           position.x = block.x - hitbox.offsetX - hitbox.width;
         }
-        if (velocity.x < 0) { // Йшли вліво і вдарились
+        if (velocity.x < 0) { 
           velocity.x = 0;
           position.x = block.x + block.width + hitbox.width + hitbox.offsetX;
         }
@@ -77,11 +92,11 @@ class Player extends SpriteComponent with KeyboardHandler {
   void _checkVerticalCollisions() {
     for (final block in collisionBlocks) {
       if (checkCollision(this, block)) {
-        if (velocity.y > 0) { // Йшли вниз і вдарились
+        if (velocity.y > 0) { 
           velocity.y = 0;
           position.y = block.y - hitbox.offsetY - hitbox.height;
         }
-        if (velocity.y < 0) { // Йшли вгору і вдарились
+        if (velocity.y < 0) { 
           velocity.y = 0;
           position.y = block.y + block.height - hitbox.offsetY;
         }
@@ -89,15 +104,12 @@ class Player extends SpriteComponent with KeyboardHandler {
     }
   }
 
-  // Заготовка для удару мечем
   void attack() {
     if (isAttacking) return;
     isAttacking = true;
-    velocity = Vector2.zero(); // Зупиняємось під час удару
+    velocity = Vector2.zero(); // Зупиняємо героя для замаху
     print("ВЖУХ! Удар мечем!");
-    // TODO: Додати логіку нанесення шкоди ворогам
     
-    // Через 0.3 секунди закінчуємо атаку
     Future.delayed(const Duration(milliseconds: 300), () {
       isAttacking = false;
     });
@@ -113,12 +125,17 @@ class Player extends SpriteComponent with KeyboardHandler {
     if (keysPressed.contains(LogicalKeyboardKey.keyW)) dirY -= 1;
     if (keysPressed.contains(LogicalKeyboardKey.keyS)) dirY += 1;
     
-    // Пробіл для атаки мечем
     if (keysPressed.contains(LogicalKeyboardKey.space)) attack();
 
-    if (joystick == null || joystick!.delta.isZero()) {
-      velocity = Vector2(dirX, dirY) * moveSpeed;
+    // Записуємо швидкість від клавіатури. 
+    // Використовуємо .normalized(), щоб рух по діагоналі не був швидшим!
+    final direction = Vector2(dirX, dirY);
+    if (!direction.isZero()) {
+      keyboardVelocity = direction.normalized() * moveSpeed;
+    } else {
+      keyboardVelocity = Vector2.zero(); // Зупинка, коли клавіші відпущено
     }
+    
     return true;
   }
 }

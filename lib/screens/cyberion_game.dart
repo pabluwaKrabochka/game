@@ -9,22 +9,39 @@ import '../components/collision_block.dart';
 import '../components/player.dart';
 
 class CyberionGame extends FlameGame with HasKeyboardHandlerComponents {
-  final int currentLevel; 
+  // Зберігаємо параметр рівня для сумісності з меню
+  final int currentLevel;
+
   CyberionGame({required this.currentLevel});
 
   @override
   Future<void> onLoad() async {
-    camera.viewfinder.zoom = 2.0; // Для підземелля зум 2 або 3 — ідеально
+    // ==========================================
+    // 1. АДАПТИВНА І СФОКУСОВАНА КАМЕРА
+    // ==========================================
+    // 160.0 пікселів — це 10 тайлів по висоті екрана.
+    // Ширина автоматично розтягнеться пропорційно екрану телефона.
+    final double visibleHeight = 160.0; 
+    
+    camera.viewfinder.visibleGameSize = Vector2(
+      size.x * (visibleHeight / size.y), 
+      visibleHeight                      
+    );
+    
+    camera.viewfinder.anchor = Anchor.center;
+
     Vector2 playerSpawnPosition = Vector2(50, 50);
     List<CollisionBlock> collisionBlocks = []; 
 
+    // ==========================================
+    // 2. ЗАВАНТАЖЕННЯ КАРТИ ТА ОБ'ЄКТІВ
+    // ==========================================
     try {
-      // ЗАВАНТАЖУЄМО ТВІЙ НОВИЙ РІВЕНЬ
-       final mapName = 'lvl$currentLevel.tmx';
-      final levelMap = await TiledComponent.load(mapName, Vector2.all(16));
+      // Якщо маєш кілька рівнів, можеш замінити 'lvl1.tmx' на 'lvl$currentLevel.tmx'
+      final levelMap = await TiledComponent.load('lvl1.tmx', Vector2.all(16));
       add(levelMap);
 
-      // 1. ЗБИРАЄМО КОЛІЗІЇ
+      // Збираємо колізії (непрохідні стіни)
       final collisionLayer = levelMap.tileMap.getLayer<ObjectGroup>('Collisions');
       if (collisionLayer != null) {
         for (final collision in collisionLayer.objects) {
@@ -37,7 +54,7 @@ class CyberionGame extends FlameGame with HasKeyboardHandlerComponents {
         }
       }
 
-      // 2. ЗБИРАЄМО ТОЧКУ СПАВНУ
+      // Збираємо точку спавну гравця
       final spawnLayer = levelMap.tileMap.getLayer<ObjectGroup>('Spawnpoints');
       if (spawnLayer != null) {
         for (final object in spawnLayer.objects) {
@@ -47,18 +64,24 @@ class CyberionGame extends FlameGame with HasKeyboardHandlerComponents {
         }
       }
 
-      // Обмеження камери по розміру твого підземелля
+      // Вираховуємо повний розмір намальованої карти
       final mapWidth = levelMap.tileMap.map.width * 16.0;
       final mapHeight = levelMap.tileMap.map.height * 16.0;
+
+      // Блокуємо камеру, щоб вона не виходила за межі стін Tiled
       camera.setBounds(Rectangle.fromLTWH(0, 0, mapWidth, mapHeight));
 
     } catch (e) {
       debugPrint('Помилка завантаження карти: $e');
     }
 
-    // 3. ЕКРАННИЙ ДЖОЙСТИК (РУХ)
+    // ==========================================
+    // 3. ІНТЕРФЕЙС (ДЖОЙСТИК ТА КНОПКИ)
+    // ==========================================
     final knobPaint = BasicPalette.white.withAlpha(200).paint();
     final backgroundPaint = BasicPalette.white.withAlpha(100).paint();
+    
+    // Джойстик для руху
     final joystick = JoystickComponent(
       knob: CircleComponent(radius: 20, paint: knobPaint),
       background: CircleComponent(radius: 50, paint: backgroundPaint),
@@ -66,28 +89,30 @@ class CyberionGame extends FlameGame with HasKeyboardHandlerComponents {
     );
     camera.viewport.add(joystick);
 
-    // 4. ЕКРАННА КНОПКА АТАКИ МЕЧЕМ (Для сенсорного екрану)
+    // Кнопка атаки
     final attackButton = HudButtonComponent(
       button: CircleComponent(radius: 30, paint: knobPaint),
       buttonDown: CircleComponent(radius: 30, paint: BasicPalette.red.withAlpha(200).paint()),
       margin: const EdgeInsets.only(right: 40, bottom: 40),
-      onPressed: () {
-        // Логіка удару (викличеться метод attack у Player)
-        // Ми це зробимо через подію або передачу посилання на гравця нижче
-      },
+      onPressed: () {}, // Перевизначимо після створення гравця
     );
     camera.viewport.add(attackButton);
 
-    // 5. ГРАВЕЦЬ
+    // ==========================================
+    // 4. ГРАВЕЦЬ ТА ПРИВ'ЯЗКА ДІЙ
+    // ==========================================
     final mainCharacter = Player(joystick: joystick);
     mainCharacter.position = playerSpawnPosition;
-    mainCharacter.collisionBlocks = collisionBlocks; // Передаємо стіни гравцю
     
-    // Прив'язуємо кнопку до атаки героя
+    // Передаємо масив стін гравцю для математики ковзання
+    mainCharacter.collisionBlocks = collisionBlocks; 
+    
+    // Прив'язуємо кнопку до удару мечем
     attackButton.onPressed = mainCharacter.attack;
 
     add(mainCharacter);
+    
+    // Камера завжди літає за героєм
     camera.follow(mainCharacter);
-    debugPrint("Завантажуємо рівень: $currentLevel");
   }
 }
